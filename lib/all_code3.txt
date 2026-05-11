@@ -1,0 +1,2348 @@
+import 'package:flutter/material.dart';
+
+class PosColors {
+  static const bg = Color(0xFF111111);
+  static const panel = Color(0xFF1A1A1A);
+  static const border = Color(0xFF2A2A2A);
+
+  static const textPrimary = Color(0xFFE5E7EB);
+  static const textMuted = Color(0xFF9CA3AF);
+
+  static const green = Color(0xFF22C55E);
+  static const red = Color(0xFFEF4444);
+  static const orange = Color(0xFFF97316);
+  static const blue = Color(0xFF2563EB);
+}
+import 'package:flutter/material.dart';
+import 'colors.dart';
+
+ThemeData posTheme = ThemeData(
+  brightness: Brightness.dark,
+  scaffoldBackgroundColor: PosColors.bg,
+  fontFamily: 'Roboto',
+
+  colorScheme: const ColorScheme.dark(
+    primary: PosColors.green,
+    secondary: PosColors.blue,
+  ),
+
+  dividerColor: PosColors.border,
+
+  bottomSheetTheme: const BottomSheetThemeData(
+    backgroundColor: PosColors.panel,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+  ),
+);
+import 'package:captain_app/features/kitchen/kitchen_page.dart';
+import 'package:flutter/material.dart';
+import 'theme/theme.dart';
+import 'routes.dart';
+import '../features/auth/auth_page.dart';
+import '../features/tables/tables_page.dart';
+import '../features/order/order_page.dart';
+
+class CaptainApp extends StatefulWidget {
+  const CaptainApp({super.key});
+
+  @override
+  State<CaptainApp> createState() => _CaptainAppState();
+}
+
+class _CaptainAppState extends State<CaptainApp> {
+  AppRoute route = AppRoute.auth;
+  String? tableNo;
+
+  void onLoginSuccess(String role) {
+    if (role == "kitchenUser") {
+      setState(() => route = AppRoute.kitchen);
+    } else {
+      setState(() => route = AppRoute.tables);
+    }
+  }
+
+  void openOrder(String table) {
+    setState(() {
+      tableNo = table;
+      route = AppRoute.order;
+    });
+  }
+
+  void backToTables() {
+    setState(() => route = AppRoute.tables);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget page;
+
+    switch (route) {
+      case AppRoute.auth:
+        page = AuthPage(onLoginSuccess: onLoginSuccess);
+        break;
+      case AppRoute.tables:
+        page = TablesPage(onOpenTable: openOrder);
+        break;
+      case AppRoute.order:
+        page = OrderPage(tableNo: tableNo!, onBack: backToTables);
+        break;
+      case AppRoute.kitchen:
+        page = const KitchenPage();
+        break;
+    }
+
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: posTheme,
+      home: page,
+    );
+  }
+}
+enum AppRoute {
+  auth,
+  tables,
+  order,
+  kitchen
+}
+import 'package:dio/dio.dart';
+import '../storage/local_storage.dart';
+import 'api_response.dart';
+
+class ApiClient {
+  late final Dio _dio;
+
+  ApiClient() {
+    _dio = Dio(
+      BaseOptions(
+        baseUrl: 'http://localhost:3000',
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 10),
+      ),
+    );
+
+    _dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          final userId = await LocalStorage.getUserId();
+          if (userId != null) {
+            options.headers['x-user-id'] = userId;
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+
+  // ================= SAFE PARSER =================
+  T? _safeParse<T>(
+    Response res,
+    T Function(dynamic json)? parser,
+  ) {
+    if (parser == null) return res.data;
+
+    if (res.data == null) {
+      return null;
+    }
+
+    try {
+      return parser(res.data);
+    } catch (e) {
+      print("PARSER ERROR: $e");
+      return null;
+    }
+  }
+
+  // ---------- GET ----------
+  Future<ApiResponse<T>> get<T>(
+    String path, {
+    T Function(dynamic json)? parser,
+  }) async {
+    try {
+      final res = await _dio.get(path);
+      final data = _safeParse(res, parser);
+      return ApiResponse.success(data);
+    } on DioException catch (e) {
+      return ApiResponse.error(_handleError(e));
+    }
+  }
+
+  // ---------- POST ----------
+  Future<ApiResponse<T>> post<T>(
+    String path, {
+    dynamic body,
+    T Function(dynamic json)? parser,
+  }) async {
+    try {
+      final res = await _dio.post(path, data: body);
+      final data = _safeParse(res, parser);
+      return ApiResponse.success(data);
+    } on DioException catch (e) {
+      return ApiResponse.error(_handleError(e));
+    }
+  }
+
+  // ---------- PATCH ----------
+  Future<ApiResponse<T>> patch<T>(
+    String path, {
+    dynamic body,
+    T Function(dynamic json)? parser,
+  }) async {
+    try {
+      final res = await _dio.patch(path, data: body);
+      final data = _safeParse(res, parser);
+      return ApiResponse.success(data);
+    } on DioException catch (e) {
+      return ApiResponse.error(_handleError(e));
+    }
+  }
+
+  // ---------- DELETE ----------
+  Future<ApiResponse<T>> delete<T>(
+    String path,
+  ) async {
+    try {
+      final res = await _dio.delete(path);
+      final data = _safeParse(res, null);
+      return ApiResponse.success(data);
+    } on DioException catch (e) {
+      return ApiResponse.error(_handleError(e));
+    }
+  }
+
+  // ---------- ERROR PARSER ----------
+  String _handleError(DioException e) {
+    if (e.response == null) {
+      return "Server unreachable";
+    }
+
+    final status = e.response?.statusCode;
+    final data = e.response?.data;
+
+    if (data is Map && data['message'] != null) {
+      return data['message'];
+    }
+
+    switch (status) {
+      case 400:
+        return "Bad request";
+      case 401:
+        return "Unauthorized";
+      case 403:
+        return "Access denied";
+      case 404:
+        return "Not found";
+      case 500:
+        return "Server error";
+      default:
+        return "Unexpected error";
+    }
+  }
+}
+class ApiException implements Exception {
+  final String message;
+  final int? statusCode;
+
+  ApiException(this.message, {this.statusCode});
+
+  @override
+  String toString() {
+    if (statusCode != null) {
+      return "ApiException($statusCode): $message";
+    }
+    return "ApiException: $message";
+  }
+}
+class ApiResponse<T> {
+  final T? data;
+  final String? message;
+  final bool success;
+
+  const ApiResponse.success(this.data)
+      : success = true,
+        message = null;
+
+  const ApiResponse.error(this.message)
+      : success = false,
+        data = null;
+}
+import 'package:shared_preferences/shared_preferences.dart';
+
+class LocalStorage {
+  static const _userIdKey = 'user_id';
+  static const _userNameKey = 'user_name';
+  static const _roleKey = 'role';
+
+  static Future<void> saveUser({
+    required String id,
+    required String name,
+    required String role,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_userIdKey, id);
+    await prefs.setString(_userNameKey, name);
+    await prefs.setString(_roleKey, role);
+  }
+
+  static Future<String?> getUserId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_userIdKey);
+  }
+
+  static Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
+  }
+}
+import '../../core/network/api_client.dart';
+import '../../core/network/api_response.dart';
+import '../dto/user_dto.dart';
+
+class AuthApi {
+  final ApiClient _client = ApiClient();
+
+  Future<ApiResponse<UserDTO>> login(
+    String name,
+    String password,
+  ) {
+    return _client.post(
+      "/users/login",
+      body: {
+        "name": name,
+        "password": password,
+      },
+      parser: (json) => UserDTO.fromJson(json),
+    );
+  }
+}
+import 'package:captain_app/data/dto/kitchen_summary_dto.dart';
+
+import '../../core/network/api_client.dart';
+import '../../core/network/api_response.dart';
+
+class KitchenApi {
+  final ApiClient _client = ApiClient();
+
+  Future<ApiResponse<void>> sendToKitchen(String orderId) {
+    return _client.post("/kitchen/send/$orderId");
+  }
+
+  Future<ApiResponse<KitchenSummaryDTO>> getSummary(String orderId) {
+    return _client.get(
+      "/kitchen/order/$orderId/summary",
+      parser: (json) => KitchenSummaryDTO.fromJson(json),
+    );
+  }
+}
+import '../../core/network/api_client.dart';
+import '../../core/network/api_response.dart';
+import '../dto/kitchen_ticket_dto.dart';
+
+class KitchenQueueApi {
+  final _client = ApiClient();
+
+  Future<ApiResponse<List<KitchenTicketDTO>>> getTickets() {
+    return _client.get(
+      "/kitchen/orders",
+      parser: (json) {
+        final list = json is List ? json : json['data'];
+        return (list as List)
+            .map((e) => KitchenTicketDTO.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      },
+    );
+  }
+
+  Future<void> updateItemStatus(String itemId, String status) async {
+    await _client.patch(
+      "/kitchen/items/$itemId/status",
+      body: {"status": status},
+    );
+  }
+
+  Future<void> completeTicket(String ticketId) async {
+    await _client.post("/kitchen/ticket/$ticketId/complete");
+  }
+
+  Future<void> cancelTicket(String ticketId, String reason) async {
+    await _client.post(
+      "/kitchen/ticket/$ticketId/cancel",
+      body: {"reason": reason},
+    );
+  }
+}
+import '../../core/network/api_client.dart';
+import '../../core/network/api_response.dart';
+import '../dto/menu_item_dto.dart';
+
+class MenuApi {
+  final ApiClient _client = ApiClient();
+
+  Future<ApiResponse<List<MenuItemDTO>>> getMenu() {
+    return _client.get(
+      "/menu/items",
+      parser: (json) =>
+          (json as List).map((e) => MenuItemDTO.fromJson(e)).toList(),
+    );
+  }
+}
+import '../../core/network/api_client.dart';
+import '../../core/network/api_response.dart';
+import '../dto/order_dto.dart';
+import '../dto/order_item_dto.dart';
+
+class OrdersApi {
+  final ApiClient _client = ApiClient();
+
+  Future<ApiResponse<OrderDTO>> getOrderByTable(String tableNo) {
+    return _client.get(
+      "/orders/by-table/$tableNo",
+      parser: (json) => OrderDTO.fromJson(json),
+    );
+  }
+
+  Future<ApiResponse<List<OrderItemDTO>>> getOrderWithBill(String orderId) {
+    return _client.get(
+      "/orders/$orderId/with-bill",
+      parser: (json) {
+        final items = json['items'] as List? ?? [];
+        return items
+            .map((e) =>
+                OrderItemDTO.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      },
+    );
+  }
+
+  Future<ApiResponse<OrderDTO>> createOrder(String tableNo) {
+    return _client.post(
+      "/orders",
+      body: {
+        "orderType": "DINE_IN",
+        "tableNo": tableNo,
+      },
+      parser: (json) => OrderDTO.fromJson(json),
+    );
+  }
+
+  Future<ApiResponse<void>> cancelOrder(String orderId) {
+    return _client.post("/orders/$orderId/cancel");
+  }
+
+  Future<ApiResponse<OrderItemDTO>> addItem(
+    String orderId,
+    String menuItemId,
+    bool isParcel,
+  ) {
+    return _client.post(
+      "/orders/$orderId/items",
+      body: {
+        "menuItemId": menuItemId,
+        "qty": 1,
+        "isParcelOrigin": isParcel,
+      },
+      parser: (json) => OrderItemDTO.fromJson(json),
+    );
+  }
+
+  Future<ApiResponse<void>> changeQty(
+    String orderItemId,
+    int delta,
+  ) {
+    return _client.patch(
+      "/orders/items/$orderItemId/qty",
+      body: {"delta": delta},
+    );
+  }
+
+  Future<ApiResponse<void>> generateBill(String orderId) {
+    return _client.post("/orders/$orderId/bill");
+  }
+
+  Future<ApiResponse<OrderDTO>> openParcel(String orderId) {
+    return _client.post(
+      "/orders/$orderId/parcel",
+      parser: (json) => OrderDTO.fromJson(json),
+    );
+  }
+}
+import '../../core/network/api_client.dart';
+import '../../core/network/api_response.dart';
+
+class SettingsApi {
+  final _client = ApiClient();
+
+  Future<ApiResponse<bool>> getBool(String key) {
+    return _client.get(
+      "/settings/$key",
+      parser: (json) => json == true || json == "true",
+    );
+  }
+}
+import '../../core/network/api_client.dart';
+import '../../core/network/api_response.dart';
+import '../dto/table_dto.dart';
+
+class TablesApi {
+  final ApiClient _client = ApiClient();
+
+  Future<ApiResponse<List<TableDTO>>> getTables() {
+    return _client.get(
+      "/tables",
+      parser: (json) => (json as List)
+          .map((e) => TableDTO.fromJson(e))
+          .toList(),
+    );
+  }
+}
+class DisplayOrderItem {
+  final String id;
+  final String menuItemId;
+  final int price;
+  final String name;
+  final int qty;
+
+  const DisplayOrderItem({
+    required this.id,
+    required this.menuItemId,
+    required this.price,
+    required this.name,
+    required this.qty,
+  });
+
+  DisplayOrderItem copyWith({
+    String? id,
+    String? menuItemId,
+    int? price,
+    String? name,
+    int? qty,
+  }) {
+    return DisplayOrderItem(
+      id: id ?? this.id,
+      menuItemId: menuItemId ?? this.menuItemId,
+      price: price ?? this.price,
+      name: name ?? this.name,
+      qty: qty ?? this.qty,
+    );
+  }
+}
+class KitchenSummaryDTO {
+  final bool hasTicket;
+  final int totalItems;
+  final int doneItems;
+  final int pendingItems;
+  final bool isReady;
+  final bool isCapNotified;
+
+  KitchenSummaryDTO({
+    required this.hasTicket,
+    required this.totalItems,
+    required this.doneItems,
+    required this.pendingItems,
+    required this.isReady,
+    required this.isCapNotified,
+  });
+
+  factory KitchenSummaryDTO.fromJson(Map<String, dynamic> json) {
+    return KitchenSummaryDTO(
+      hasTicket: json['hasTicket'] ?? false,
+      totalItems: json['totalItems'] ?? 0,
+      doneItems: json['doneItems'] ?? 0,
+      pendingItems: json['pendingItems'] ?? 0,
+      isReady: json['isReady'] ?? false,
+      isCapNotified: json['isCapNotified'] ?? false,
+    );
+  }
+}
+class KitchenItemDTO {
+  final String id;
+  final int qty;
+  final String status;
+  final String name;
+
+  KitchenItemDTO({
+    required this.id,
+    required this.qty,
+    required this.status,
+    required this.name,
+  });
+
+  factory KitchenItemDTO.fromJson(Map<String, dynamic> json) {
+    return KitchenItemDTO(
+      id: json['id'].toString(),
+      qty: _toInt(json['qty']),
+      status: json['status'].toString(),
+      name: json['orderItem']?['menuItem']?['name']?.toString() ?? 'Item',
+    );
+  }
+
+  static int _toInt(dynamic v) {
+    if (v == null) return 0;
+    if (v is int) return v;
+    if (v is double) return v.toInt();
+    return int.tryParse(v.toString()) ?? 0;
+  }
+}
+
+class KitchenTicketDTO {
+  final String id;
+  final String orderId;
+  final String status;
+  final String? tableNo;
+  final List<KitchenItemDTO> items;
+
+  KitchenTicketDTO({
+    required this.id,
+    required this.orderId,
+    required this.status,
+    required this.tableNo,
+    required this.items,
+  });
+
+  factory KitchenTicketDTO.fromJson(Map<String, dynamic> json) {
+    final safe = Map<String, dynamic>.from(json);
+
+    safe['id'] = safe['id'].toString();
+    safe['orderId'] = safe['orderId'].toString();
+    safe['status'] = (safe['status'] ?? "OPEN").toString();
+
+    return KitchenTicketDTO(
+      id: safe['id'],
+      orderId: safe['orderId'],
+      status: safe['status'],
+      tableNo: safe['order']?['tableNo']?.toString(),
+      items: (safe['items'] as List? ?? [])
+          .map((e) => KitchenItemDTO.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+}
+class MenuItemDTO {
+  final String id;
+  final String name;
+  final int price;
+  final int? parcelPrice;
+  final int? premiumPrice;
+  final bool isEnabled;
+
+  MenuItemDTO({
+    required this.id,
+    required this.name,
+    required this.price,
+    this.parcelPrice,
+    this.premiumPrice,
+    required this.isEnabled,
+  });
+
+  factory MenuItemDTO.fromJson(Map<String, dynamic> json) {
+    return MenuItemDTO(
+      id: json['id']?.toString() ?? "",
+      name: json['name']?.toString() ?? "",
+      price: _toInt(json['price']),
+      parcelPrice: _toNullableInt(json['parcelPrice']),
+      premiumPrice: _toNullableInt(json['premiumPrice']),
+      isEnabled: json['isEnabled'] ?? true,
+    );
+  }
+
+  static int _toInt(dynamic v) {
+    if (v == null) return 0;
+    if (v is int) return v;
+    if (v is double) return v.toInt();
+    return int.tryParse(v.toString()) ?? 0;
+  }
+
+  static int? _toNullableInt(dynamic v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is double) return v.toInt();
+    return int.tryParse(v.toString());
+  }
+}
+class OrderDTO {
+  final String id;
+  final String status;
+  final String? tableNo;
+
+  OrderDTO({
+    required this.id,
+    required this.status,
+    required this.tableNo,
+  });
+
+  factory OrderDTO.fromJson(Map<String, dynamic> json) {
+    return OrderDTO(
+      id: json['id']?.toString() ?? "",
+      status: json['status']?.toString() ?? "OPEN",
+      tableNo: json['tableNo']?.toString(),
+    );
+  }
+}
+class OrderItemDTO {
+  final String id;
+  final String menuItemId;
+  final String? name;
+  final int qty;
+  final int price;
+  final bool isParcelOrigin;
+
+  OrderItemDTO({
+    required this.id,
+    required this.menuItemId,
+    required this.name,
+    required this.qty,
+    required this.price,
+    required this.isParcelOrigin,
+  });
+
+  factory OrderItemDTO.fromJson(Map<String, dynamic> json) {
+    return OrderItemDTO(
+      id: json['id']?.toString() ?? "",
+      menuItemId: json['menuItemId']?.toString() ?? "",
+      name: json['name']?.toString(),
+      qty: _toInt(json['qty']),
+      price: _toInt(json['price']),
+      isParcelOrigin: json['isParcelOrigin'] ?? false,
+    );
+  }
+
+  factory OrderItemDTO.temp(
+    String menuItemId,
+    int price, {
+    String? name,
+  }) {
+    return OrderItemDTO(
+      id: "temp_${DateTime.now().microsecondsSinceEpoch}",
+      menuItemId: menuItemId,
+      name: name ?? "Loading...",
+      qty: 1,
+      price: price,
+      isParcelOrigin: false,
+    );
+  }
+
+  OrderItemDTO copyWith({
+    String? id,
+    String? menuItemId,
+    String? name,
+    int? qty,
+    int? price,
+    bool? isParcelOrigin,
+  }) {
+    return OrderItemDTO(
+      id: id ?? this.id,
+      menuItemId: menuItemId ?? this.menuItemId,
+      name: name ?? this.name,
+      qty: qty ?? this.qty,
+      price: price ?? this.price,
+      isParcelOrigin: isParcelOrigin ?? this.isParcelOrigin,
+    );
+  }
+
+  static int _toInt(dynamic v) {
+    if (v == null) return 0;
+    if (v is int) return v;
+    if (v is double) return v.toInt();
+    return int.tryParse(v.toString()) ?? 0;
+  }
+}
+class TableDTO {
+  final String id;
+  final String name;
+  final String status;
+  final bool isActive;
+  final bool isPremium;
+  final String? categoryName;
+  final bool hasReadyOrder;
+  final bool hasParcel;
+
+  TableDTO({
+    required this.id,
+    required this.name,
+    required this.status,
+    required this.isActive,
+    required this.isPremium,
+    required this.categoryName,
+    required this.hasReadyOrder,
+    required this.hasParcel,
+  });
+
+  factory TableDTO.fromJson(Map<String, dynamic> json) {
+    return TableDTO(
+      id: json['id']?.toString() ?? "",
+      name: json['name']?.toString() ?? "",
+      status: json['status']?.toString() ?? "FREE",
+      isActive: json['isActive'] ?? true,
+      isPremium: json['isPremium'] ?? false,
+      categoryName: json['category']?['name']?.toString(),
+      hasReadyOrder: json['hasReadyOrder'] ?? false,
+      hasParcel: json['hasParcel'] ?? false,
+    );
+  }
+}
+class UserDTO {
+  final String id;
+  final String name;
+  final String role;
+
+  UserDTO({
+    required this.id,
+    required this.name,
+    required this.role,
+  });
+
+  factory UserDTO.fromJson(Map<String, dynamic> json) {
+    return UserDTO(
+      id: json['id'],
+      name: json['name'],
+      role: json['role'],
+    );
+  }
+}
+import '../../core/storage/local_storage.dart';
+import '../../core/network/api_response.dart';
+import '../api/auth_api.dart';
+import '../dto/user_dto.dart';
+
+class AuthRepository {
+  final AuthApi _api = AuthApi();
+
+  Future<ApiResponse<UserDTO>> login(
+    String name,
+    String password,
+  ) async {
+    final res = await _api.login(name, password);
+
+    if (res.success && res.data != null) {
+      final u = res.data!;
+      await LocalStorage.saveUser(
+        id: u.id,
+        name: u.name,
+        role: u.role,
+      );
+    }
+
+    return res;
+  }
+}
+import '../api/kitchen_queue_api.dart';
+import '../dto/kitchen_ticket_dto.dart';
+
+class KitchenRepository {
+  final _api = KitchenQueueApi();
+
+  Future<List<KitchenTicketDTO>> loadTickets() async {
+    final res = await _api.getTickets();
+    return res.data ?? [];
+  }
+
+  Future<void> setPreparing(String itemId) =>
+      _api.updateItemStatus(itemId, "PREPARING");
+
+  Future<void> setDone(String itemId) =>
+      _api.updateItemStatus(itemId, "DONE");
+
+  Future<void> complete(String ticketId) =>
+      _api.completeTicket(ticketId);
+
+  Future<void> cancel(String ticketId, String reason) =>
+      _api.cancelTicket(ticketId, reason);
+}
+import 'package:captain_app/data/api/kitchen_api.dart';
+import 'package:captain_app/data/dto/kitchen_summary_dto.dart';
+import 'package:captain_app/data/dto/order_item_dto.dart';
+import '../api/orders_api.dart';
+import '../dto/order_dto.dart';
+
+class OrderRepository {
+  final OrdersApi _api = OrdersApi();
+  final KitchenApi _kitchenApi = KitchenApi();
+
+  Future<OrderDTO?> resolveOrder(String tableNo) async {
+    try {
+      final res = await _api.getOrderByTable(tableNo);
+
+      if (res.success && res.data != null) {
+
+        final order = res.data!;
+
+        if (order.status == "COMPLETED" ||
+            order.status == "CANCELLED") {
+
+          final create = await _api.createOrder(tableNo);
+
+          if (create.success && create.data != null) {
+            return create.data;
+          }
+
+          return null;
+        }
+
+        return order;
+      }
+
+      final create = await _api.createOrder(tableNo);
+
+      if (create.success && create.data != null) {
+        return create.data;
+      }
+
+      return null;
+
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> cancelOrder(String orderId) async {
+    final res = await _api.cancelOrder(orderId);
+    return res.success;
+  }
+
+  Future<List<OrderItemDTO>> loadItems(String orderId) async {
+    final res = await _api.getOrderWithBill(orderId);
+    return res.data ?? [];
+  }
+
+  Future<OrderItemDTO?> addItem(
+    String orderId,
+    String menuItemId,
+    bool isParcel,
+  ) async {
+    final res = await _api.addItem(orderId, menuItemId, isParcel);
+    return res.data;
+  }
+
+  Future<void> changeItemQty(
+    String orderId,
+    String orderItemId,
+    int delta,
+  ) async {
+    await _api.changeQty(orderItemId, delta);
+  }
+
+  Future<bool> fireOrder(String orderId) async {
+    final res = await _kitchenApi.sendToKitchen(orderId);
+    return res.success;
+  }
+
+  Future<KitchenSummaryDTO?> fetchKitchenSummary(String orderId) async {
+    final res = await _kitchenApi.getSummary(orderId);
+    return res.data;
+  }
+
+  Future<bool> generateBill(String orderId) async {
+    final res = await _api.generateBill(orderId);
+    return res.success;
+  }
+
+  Future<OrderDTO?> openParcelOrder(String dineInOrderId) async {
+    final res = await _api.openParcel(dineInOrderId);
+    return res.data;
+  }
+}
+import '../../core/network/api_response.dart';
+import '../api/tables_api.dart';
+import '../dto/table_dto.dart';
+
+class TablesRepository {
+  final TablesApi _api = TablesApi();
+
+  Future<ApiResponse<List<TableDTO>>> fetchTables() {
+    return _api.getTables();
+  }
+}
+import 'package:captain_app/data/api/settings_api.dart';
+import 'package:captain_app/features/settings/settings_state.dart';
+import 'package:flutter/material.dart';
+import '../../data/repositories/auth_repository.dart';
+
+class AuthPage extends StatefulWidget {
+  final Function(String role) onLoginSuccess;
+  const AuthPage({super.key, required this.onLoginSuccess});
+
+  @override
+  State<AuthPage> createState() => _AuthPageState();
+}
+
+class _AuthPageState extends State<AuthPage> {
+  final _repo = AuthRepository();
+  final nameCtrl = TextEditingController();
+  final passCtrl = TextEditingController();
+
+  bool loading = false;
+  String? error;
+
+  Future<void> login() async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
+
+    final res = await _repo.login(nameCtrl.text, passCtrl.text);
+
+    setState(() => loading = false);
+
+    if (res.success) {
+      final settingsApi = SettingsApi();
+      final premium = await settingsApi.getBool("premiumPriceInclusive");
+      final parcel  = await settingsApi.getBool("parcelPriceInclusive");
+      if (premium.success) AppSettings.premiumPriceInclusive = premium.data ?? false;
+      if (parcel.success)  AppSettings.parcelPriceInclusive  = parcel.data ?? false;
+      widget.onLoginSuccess(res.data!.role);
+    }
+    else {
+      setState(() => error = res.message ?? "Login failed");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text("Captain Login", style: TextStyle(fontSize: 20)),
+              const SizedBox(height: 16),
+
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(hintText: "Username"),
+              ),
+              const SizedBox(height: 12),
+
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(hintText: "Password"),
+              ),
+              const SizedBox(height: 20),
+
+              if (error != null)
+                Text(error!, style: const TextStyle(color: Colors.red)),
+
+              const SizedBox(height: 10),
+
+              ElevatedButton(
+                onPressed: loading ? null : login,
+                child: loading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text("Login"),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../data/repositories/kitchen_repository.dart';
+import '../../data/dto/kitchen_ticket_dto.dart';
+
+class KitchenPage extends StatefulWidget {
+  const KitchenPage({super.key});
+
+  @override
+  State<KitchenPage> createState() => _KitchenPageState();
+}
+
+class _KitchenPageState extends State<KitchenPage> {
+  final repo = KitchenRepository();
+  List<KitchenTicketDTO> tickets = [];
+  Timer? poller;
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+    poller = Timer.periodic(const Duration(seconds: 4), (_) => load());
+  }
+
+  Future<void> load() async {
+    final data = await repo.loadTickets();
+    if (mounted) {
+      setState(() {
+        tickets = data;
+        loading = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    poller?.cancel();
+    super.dispose();
+  }
+
+  /* ---------------- MERGE ITEMS ---------------- */
+
+  List<_MergedItem> mergeItems(KitchenTicketDTO ticket) {
+    final Map<String, _MergedItem> map = {};
+
+    for (final item in ticket.items) {
+      final key = item.name;
+
+      if (!map.containsKey(key)) {
+        map[key] = _MergedItem(
+          name: item.name,
+          qty: 0,
+          pendingIds: [],
+          preparingIds: [],
+        );
+      }
+
+      if (item.status == "PENDING") {
+        map[key]!.pendingIds.add(item.id);
+        map[key]!.qty += item.qty;
+      } else if (item.status == "PREPARING") {
+        map[key]!.preparingIds.add(item.id);
+        map[key]!.qty += item.qty;
+      }
+    }
+
+    return map.values.toList();
+  }
+
+  Widget itemRow(KitchenTicketDTO ticket, _MergedItem item) {
+    final hasPending = item.pendingIds.isNotEmpty;
+    final hasPreparing = item.preparingIds.isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              "${item.name} × ${item.qty}",
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: hasPreparing ? Colors.orange : Colors.black,
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              if (hasPending)
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  ),
+                  onPressed: () async {
+                    for (final id in item.pendingIds) {
+                      await repo.setPreparing(id);
+                    }
+                    load();
+                  },
+                  child: const Text("Prep"),
+                ),
+              if (hasPreparing)
+                const SizedBox(width: 6),
+              if (hasPreparing)
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  ),
+                  onPressed: () async {
+                    for (final id in item.preparingIds) {
+                      await repo.setDone(id);
+                    }
+                    load();
+                  },
+                  child: const Text("Done"),
+                ),
+            ],
+          )
+        ],
+      ),
+    );
+  }
+
+  Widget ticketCard(KitchenTicketDTO t) {
+    final merged = mergeItems(t);
+
+    return Card(
+      elevation: 3,
+      margin: const EdgeInsets.all(10),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            /* HEADER */
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  "Order ${t.orderId.substring(0, 6)}",
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text("Table ${t.tableNo ?? "-"}"),
+                )
+              ],
+            ),
+
+            const SizedBox(height: 10),
+            const Divider(),
+
+            /* ITEMS */
+            ...merged.map((i) => itemRow(t, i)),
+
+            const SizedBox(height: 10),
+            const Divider(),
+
+            /* ACTIONS */
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      await repo.complete(t.id);
+                      load();
+                    },
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+                    child: const Text("Complete"),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                  onPressed: () async {
+                    await repo.cancel(t.id, "Cancelled");
+                    load();
+                  },
+                  child: const Text("Cancel"),
+                ),
+              ],
+            )
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    if (tickets.isEmpty) {
+      return const Scaffold(
+        body: Center(
+          child: Text(
+            "🍳 No orders in kitchen",
+            style: TextStyle(fontSize: 18, color: Colors.grey),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text("Kitchen Management")),
+      body: ListView(
+        children: tickets.map(ticketCard).toList(),
+      ),
+    );
+  }
+}
+
+/* ---------------- HELPER CLASS ---------------- */
+
+class _MergedItem {
+  final String name;
+  int qty;
+  final List<String> pendingIds;
+  final List<String> preparingIds;
+
+  _MergedItem({
+    required this.name,
+    required this.qty,
+    required this.pendingIds,
+    required this.preparingIds,
+  });
+}
+import 'dart:async';
+import 'package:captain_app/data/api/settings_api.dart';
+import 'package:captain_app/data/api/tables_api.dart';
+import 'package:collection/collection.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'dart:html' as html;
+import 'package:captain_app/data/api/menu_api.dart';
+import 'package:captain_app/data/dto/display_order_item.dart';
+import 'package:captain_app/data/dto/kitchen_summary_dto.dart';
+import 'package:captain_app/data/dto/menu_item_dto.dart';
+import 'package:flutter/material.dart';
+import '../../data/repositories/order_repository.dart';
+import '../../data/dto/order_item_dto.dart';
+
+class OrderPage extends StatefulWidget {
+  final String? tableNo;
+  final String? forcedOrderId;
+  final bool isParcelMode;
+  final VoidCallback onBack;
+
+  const OrderPage({
+    super.key,
+    this.tableNo,
+    this.forcedOrderId,
+    this.isParcelMode = false,
+    required this.onBack,
+  });
+
+  @override
+  State<OrderPage> createState() => _OrderPageState();
+}
+
+class _OrderPageState extends State<OrderPage> {
+  final _repo = OrderRepository();
+
+  String? orderId;
+  bool loading = true;
+  bool billRequested = false;
+  bool orderLocked = false;
+  bool busy = false;
+
+  bool isPremiumTable = false;
+  bool isParcelOrder = false;
+
+  bool premiumPriceInclusive = false;
+  bool parcelPriceInclusive = false;
+
+  final Map<String, int> priceMemory = {};
+
+  final settingsApi = SettingsApi();
+  final tablesApi = TablesApi();
+  final menuApi = MenuApi();
+
+  List<OrderItemDTO> localItems = [];
+  List<MenuItemDTO> menu = [];
+
+  KitchenSummaryDTO? summary;
+
+  int lastSentItemCount = 0;
+  Timer? poller;
+
+  @override
+  void initState() {
+    super.initState();
+    start();
+  }
+
+  Future<void> start() async {
+    await initialize();
+    await loadMenu();
+    startPolling();
+  }
+
+  Future<void> initialize() async {
+
+    if (widget.forcedOrderId != null) {
+      orderId = widget.forcedOrderId;
+      isParcelOrder = widget.isParcelMode;
+    }
+    else {
+
+      final order = await _repo.resolveOrder(widget.tableNo!);
+
+      if (order == null) {
+        setState(() => loading = false);
+        return;
+      }
+
+      orderId = order.id;
+      billRequested = order.status == "BILLING";
+
+      orderLocked =
+          order.status == "COMPLETED" ||
+          order.status == "CANCELLED";
+
+      isParcelOrder = false;
+    }
+
+    await loadTableInfo();
+    await loadPricingSettings();
+
+    final loadedItems = await _repo.loadItems(orderId!);
+
+    setState(() {
+      localItems = List.from(loadedItems);
+      loading = false;
+    });
+  }
+
+  Future<void> loadTableInfo() async {
+
+    final res = await tablesApi.getTables();
+
+    if (!res.success || res.data == null) return;
+
+    final table = res.data!.firstWhereOrNull(
+      (t) => t.name == widget.tableNo,
+    );
+
+    isPremiumTable = table?.isPremium ?? false;
+
+    if (mounted) setState(() {});
+  }
+
+  Future<void> loadPricingSettings() async {
+
+    final premium = await settingsApi.getBool("premiumPriceInclusive");
+    final parcel = await settingsApi.getBool("parcelPriceInclusive");
+
+    premiumPriceInclusive = premium.data ?? false;
+    parcelPriceInclusive = parcel.data ?? false;
+
+    setState(() {});
+  }
+
+  Future<void> loadMenu() async {
+
+    final res = await menuApi.getMenu();
+
+    if (res.success && res.data != null) {
+      setState(() => menu = res.data!);
+    }
+  }
+
+  void startPolling() {
+
+    if (orderId == null) return;
+
+    poller = Timer.periodic(const Duration(seconds: 2), (_) async {
+
+      final s = await _repo.fetchKitchenSummary(orderId!);
+
+      if (mounted) setState(() => summary = s);
+
+    });
+  }
+
+  @override
+  void dispose() {
+    poller?.cancel();
+    super.dispose();
+  }
+
+  List<OrderItemDTO> get visibleItems {
+
+    if (isParcelOrder) {
+      return localItems.where((e) => e.isParcelOrigin).toList();
+    }
+
+    return localItems.where((e) => !e.isParcelOrigin).toList();
+  }
+
+  List<DisplayOrderItem> get displayItems {
+
+    final map = <String, DisplayOrderItem>{};
+
+    for (final it in visibleItems) {
+
+      final key = it.menuItemId;
+
+      final cachedPrice = priceMemory[it.menuItemId] ?? it.price;
+
+      if (map.containsKey(key)) {
+
+        final existing = map[key]!;
+
+        map[key] = DisplayOrderItem(
+          id: existing.id,
+          menuItemId: key,
+          price: cachedPrice,
+          name: it.name ?? getItemName(it),
+          qty: existing.qty + it.qty,
+        );
+
+      } else {
+
+        map[key] = DisplayOrderItem(
+          id: it.id,
+          menuItemId: key,
+          price: cachedPrice,
+          name: it.name ?? getItemName(it),
+          qty: it.qty,
+        );
+      }
+    }
+
+    return map.values.toList();
+  }
+
+  Future<void> addItem(MenuItemDTO m) async {
+
+    if (orderId == null || busy || orderLocked) return;
+
+    busy = true;
+
+    try {
+
+      final existing = localItems.firstWhereOrNull(
+        (e) =>
+            e.menuItemId == m.id &&
+            e.isParcelOrigin == isParcelOrder,
+      );
+
+      if (existing == null) {
+
+        final price = resolvePrice(m);
+
+        priceMemory[m.id] = price;
+
+        await _repo.addItem(orderId!, m.id, isParcelOrder);
+
+      }
+      else {
+
+        await _repo.changeItemQty(orderId!, existing.id, 1);
+
+      }
+
+      await refreshItems();
+
+    } finally {
+
+      busy = false;
+
+      if (mounted) setState(() {});
+
+    }
+  }
+
+  Future<void> changeQty(DisplayOrderItem item, int delta) async {
+
+    if (orderId == null || busy || orderLocked) return;
+
+    busy = true;
+
+    try {
+
+      if (delta == 1) {
+
+        final existing = localItems.firstWhereOrNull(
+          (e) =>
+              e.menuItemId == item.menuItemId &&
+              e.isParcelOrigin == isParcelOrder,
+        );
+
+        if (existing == null) {
+
+          await _repo.addItem(orderId!, item.menuItemId, isParcelOrder);
+
+        } else {
+
+          await _repo.changeItemQty(orderId!, existing.id, 1);
+
+        }
+
+      }
+      else {
+
+        final real = localItems.firstWhereOrNull(
+          (e) =>
+              e.menuItemId == item.menuItemId &&
+              e.isParcelOrigin == isParcelOrder,
+        );
+
+        if (real != null) {
+
+          await _repo.changeItemQty(orderId!, real.id, -1);
+
+        }
+
+      }
+
+      await refreshItems();
+
+    } finally {
+
+      busy = false;
+
+      if (mounted) setState(() {});
+
+    }
+  }
+
+  Future<void> fire() async {
+
+    if (orderId == null || busy || orderLocked) return;
+
+    final ok = await _repo.fireOrder(orderId!);
+
+    if (ok) {
+      lastSentItemCount = visibleItems.fold(0, (s, i) => s + i.qty);
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(ok ? "Sent to kitchen" : "Nothing to send")),
+    );
+
+    setState(() {});
+  }
+
+  Future<void> generateBill() async {
+
+    if (orderId == null) return;
+
+    setState(() => loading = true);
+
+    final ok = await _repo.generateBill(orderId!);
+
+    if (!mounted) return;
+
+    setState(() {
+
+      loading = false;
+      billRequested = ok;
+
+    });
+
+    if (ok) poller?.cancel();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(ok ? "Bill generated" : "Failed to generate bill")),
+    );
+  }
+
+  Future<void> openReceipt() async {
+
+    if (orderId == null) return;
+
+    final uri = Uri.parse(
+        "http://localhost:3000/order/$orderId/receipt?isPreview=true");
+
+    if (!await launchUrl(uri, webOnlyWindowName: "_blank")) {
+
+      if (mounted) {
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Unable to open receipt")),
+        );
+      }
+    }
+  }
+
+  Future<void> openParcelOrder() async {
+
+    if(orderId == null || busy) return;
+
+    final parcel = await _repo.openParcelOrder(orderId!);
+
+    if(parcel == null || !mounted) return;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => OrderPage(
+          forcedOrderId: parcel.id,
+          tableNo: widget.tableNo,
+          isParcelMode: true,
+          onBack: () => Navigator.pop(context),
+        ),
+      ),
+    );
+  }
+
+  bool get hasUnsentChanges {
+
+    final currentCount = visibleItems.fold(0, (s, i) => s + i.qty);
+
+    return currentCount != lastSentItemCount;
+  }
+
+  String getItemName(OrderItemDTO it) {
+
+    final menuItem = menu.firstWhereOrNull((m) => m.id == it.menuItemId);
+
+    return menuItem?.name ?? "Unknown Item";
+  }
+
+  int resolvePrice(MenuItemDTO m) {
+
+    if (isPremiumTable && premiumPriceInclusive && m.premiumPrice != null) {
+      return m.premiumPrice!;
+    }
+
+    if (isParcelOrder && parcelPriceInclusive && m.parcelPrice != null) {
+      return m.parcelPrice!;
+    }
+
+    return m.price;
+  }
+
+  Future<void> refreshItems() async {
+
+    if (orderId == null) return;
+
+    final fresh = await _repo.loadItems(orderId!);
+
+    if (!mounted) return;
+
+    setState(() {
+
+      localItems = fresh;
+      rebuildPriceMemory();
+
+    });
+  }
+
+  void rebuildPriceMemory() {
+
+    if (priceMemory.isNotEmpty) return;
+
+    for (final it in visibleItems) {
+
+      if (!priceMemory.containsKey(it.menuItemId)) {
+
+        priceMemory[it.menuItemId] = it.price;
+
+      }
+    }
+  }
+
+  Future<void> cancelOrder() async {
+
+    if (orderId == null || busy) return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Cancel Order"),
+        content: const Text("Are you sure you want to cancel this order?"),
+        actions: [
+          TextButton(
+            child: const Text("No"),
+            onPressed: () => Navigator.pop(context, false),
+          ),
+          TextButton(
+            child: const Text("Yes"),
+            onPressed: () => Navigator.pop(context, true),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    final ok = await _repo.cancelOrder(orderId!);
+
+    if (!mounted) return;
+
+    if (ok) {
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Order cancelled")),
+      );
+
+      widget.onBack();
+    } 
+    else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Failed to cancel order")),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+
+    final dItems = displayItems;
+
+    if (billRequested && !isParcelOrder) {
+      return buildBillGeneratedView(
+        dItems,
+        widget.tableNo ?? "",
+        widget.onBack,
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          isParcelOrder
+              ? "Parcel Order"
+              : "Table ${widget.tableNo}",
+        ),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: widget.onBack,
+        ),
+      ),
+
+      body: Column(
+        children: [
+
+          if (orderLocked)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              color: Colors.red,
+              child: const Text(
+                "ORDER CLOSED",
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+
+          /// MAIN CONTENT
+          Expanded(
+            child: Row(
+              children: [
+
+                /// MENU PANEL
+                Expanded(
+                  flex: 2,
+                  child: menu.isEmpty
+                      ? const Center(child: CircularProgressIndicator())
+                      : ListView.builder(
+                          itemCount: menu.length,
+                          itemBuilder: (_, i) {
+
+                            final m = menu[i];
+                            final displayPrice = resolvePrice(m);
+
+                            return ListTile(
+                              title: Text(m.name),
+                              trailing: Text("₹$displayPrice"),
+                              onTap: billRequested || busy || orderLocked
+                                  ? null
+                                  : () => addItem(m),
+                            );
+                          },
+                        ),
+                ),
+
+                /// ORDER PANEL
+                Expanded(
+                  flex: 1,
+                  child: Column(
+                    children: [
+
+                      /// ORDER ITEMS
+                      Expanded(
+                        child: dItems.isEmpty
+                            ? const Center(child: Text("No items yet"))
+                            : ListView.builder(
+                                itemCount: dItems.length,
+                                itemBuilder: (_, i) {
+
+                                  final it = dItems[i];
+
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 6),
+                                    child: Row(
+                                      children: [
+
+                                        /// ITEM NAME
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                it.name,
+                                                style: const TextStyle(
+                                                    fontWeight: FontWeight.bold),
+                                              ),
+                                              Text("₹${it.price}"),
+                                            ],
+                                          ),
+                                        ),
+
+                                        /// MINUS
+                                        IconButton(
+                                          icon: const Icon(Icons.remove),
+                                          onPressed: orderLocked
+                                              ? null
+                                              : () => changeQty(it, -1),
+                                        ),
+
+                                        /// QTY
+                                        SizedBox(
+                                          width: 30,
+                                          child: Center(
+                                            child: Text(
+                                              "${it.qty}",
+                                              style: const TextStyle(fontSize: 16),
+                                            ),
+                                          ),
+                                        ),
+
+                                        /// PLUS
+                                        IconButton(
+                                          icon: const Icon(Icons.add),
+                                          onPressed: orderLocked
+                                              ? null
+                                              : () => changeQty(it, 1),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+
+                      /// ADD PARCEL BUTTON
+                      if (!isParcelOrder && !billRequested)
+                        Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.orange,
+                              ),
+                              onPressed: orderLocked ? null : openParcelOrder,
+                              child: const Text(
+                                "+ ADD PARCEL",
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      /// SEND TO KITCHEN
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 48,
+                          child: ElevatedButton(
+                            onPressed: orderLocked
+                                ? null
+                                : (hasUnsentChanges ? fire : null),
+                            child: const Text("SEND TO KITCHEN"),
+                          ),
+                        ),
+                      ),
+
+                      /// GENERATE BILL
+                      if (!isParcelOrder && !billRequested)
+                        Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: ElevatedButton(
+                              onPressed: orderLocked ? null : generateBill,
+                              child: const Text("GENERATE BILL"),
+                            ),
+                          ),
+                        ),
+
+                        if (!billRequested)
+                          Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: 48,
+                              child: ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.red,
+                                ),
+                                onPressed: cancelOrder,
+                                child: const Text("CANCEL ORDER"),
+                              ),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  Widget buildBillGeneratedView(
+      List<DisplayOrderItem> dItems,
+      String tableNo,
+      VoidCallback onBack) {
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text("Table $tableNo"),
+        leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: onBack),
+      ),
+      body: Column(
+        children: [
+
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            color: Colors.green,
+            child: const Text(
+              "BILL GENERATED",
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white),
+            ),
+          ),
+
+          Expanded(
+            child: ListView.builder(
+              itemCount: dItems.length,
+              itemBuilder: (_, i) {
+
+                final it = dItems[i];
+
+                return ListTile(
+                  title: Text(it.name),
+                  trailing: Text("₹${it.price} x ${it.qty}"),
+                );
+              },
+            ),
+          ),
+
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: ElevatedButton(
+              onPressed: openReceipt,
+              child: const Text("VIEW RECEIPT"),
+            ),
+          )
+        ],
+      ),
+    );
+  }
+}
+class AppSettings {
+  static bool premiumPriceInclusive = false;
+  static bool parcelPriceInclusive = false;
+}
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../data/repositories/tables_repository.dart';
+import '../../data/dto/table_dto.dart';
+
+class TablesPage extends StatefulWidget {
+  final Function(String) onOpenTable;
+  const TablesPage({super.key, required this.onOpenTable});
+
+  @override
+  State<TablesPage> createState() => _TablesPageState();
+}
+
+class _TablesPageState extends State<TablesPage> {
+  final _repo = TablesRepository();
+
+  bool loading = true;
+  String? error;
+
+  List<TableDTO> tables = [];
+  Map<String, List<TableDTO>> groupedTables = {};
+
+  List<String> categories = ["All"];
+  String selectedCategory = "All";
+
+  Timer? poller;
+
+  @override
+  void initState() {
+    super.initState();
+    loadTables(initial: true);
+    startPolling();
+  }
+
+  @override
+  void dispose() {
+    poller?.cancel();
+    super.dispose();
+  }
+
+  // ================= GROUP TABLES =================
+
+  void buildGroups(List<TableDTO> list) {
+    groupedTables.clear();
+
+    for (final t in list) {
+      final key = (t.categoryName ?? "OTHERS").toUpperCase();
+      groupedTables.putIfAbsent(key, () => []).add(t);
+    }
+
+    // build category tabs
+    categories = ["All", ...groupedTables.keys];
+
+    if (!categories.contains(selectedCategory)) {
+      selectedCategory = "All";
+    }
+  }
+
+  Map<String, List<TableDTO>> get visibleGroups {
+    if (selectedCategory == "All") return groupedTables;
+    return {selectedCategory: groupedTables[selectedCategory] ?? []};
+  }
+
+  // ================= POLLING =================
+
+  void startPolling() {
+    poller = Timer.periodic(const Duration(seconds: 3), (_) {
+      loadTables();
+    });
+  }
+
+  Future<void> loadTables({bool initial = false}) async {
+    if (initial) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
+
+    final res = await _repo.fetchTables();
+    if (!mounted) return;
+
+    if (res.success && res.data != null) {
+      if (initial) {
+        buildGroups(res.data!);
+        setState(() {
+          tables = res.data!;
+          loading = false;
+        });
+      } else {
+        updateTableDiff(res.data!);
+      }
+    } else if (initial) {
+      setState(() {
+        error = res.message ?? "Failed to load tables";
+        loading = false;
+      });
+    }
+  }
+
+  void updateTableDiff(List<TableDTO> incoming) {
+    bool changed = false;
+
+    final currentMap = {for (var t in tables) t.name: t};
+
+    for (final newTable in incoming) {
+      final old = currentMap[newTable.name];
+      if (old == null || old.status != newTable.status) {
+        changed = true;
+        break;
+      }
+    }
+
+    if (changed) {
+      buildGroups(incoming);
+      setState(() => tables = incoming);
+    }
+  }
+
+  // ================= UI =================
+
+  Color statusColor(String status) {
+    switch (status) {
+      case 'FREE':
+        return Colors.green;
+      case 'OCCUPIED':
+        return Colors.red;
+      case 'BILLING':
+        return Colors.orange;
+      case 'MAINTENANCE':
+        return Colors.grey;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  Widget buildTabs() {
+    return SizedBox(
+      height: 48,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        itemCount: categories.length,
+        itemBuilder: (_, i) {
+          final cat = categories[i];
+          final selected = cat == selectedCategory;
+
+          return GestureDetector(
+            onTap: () => setState(() => selectedCategory = cat),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              decoration: BoxDecoration(
+                color: selected ? Colors.green : Colors.grey[850],
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Center(
+                child: Text(cat, style: const TextStyle(color: Colors.white)),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget buildTableCard(TableDTO t) {
+    return GestureDetector(
+      onTap: () => widget.onOpenTable(t.name),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.black87,
+          borderRadius: BorderRadius.circular(12),
+          border: Border(left: BorderSide(color: statusColor(t.status), width: 5)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  t.name,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                if (t.hasParcel)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.orange,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      "PARCEL",
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const Spacer(),
+            Text(t.status, style: TextStyle(color: statusColor(t.status), fontWeight: FontWeight.bold)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget buildCategorySection(String category, List<TableDTO> tables) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 20, 12, 10),
+          child: Text("$category (${tables.length})",
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.amber)),
+        ),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          itemCount: tables.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 1.3,
+          ),
+          itemBuilder: (_, i) => buildTableCard(tables[i]),
+        ),
+      ],
+    );
+  }
+
+  // ================= BUILD =================
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text("Tables")),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : error != null
+              ? Center(child: Text(error!))
+              : RefreshIndicator(
+                  onRefresh: () => loadTables(initial: true),
+                  child: ListView(
+                    children: [
+                      const SizedBox(height: 8),
+                      buildTabs(),
+                      ...visibleGroups.entries
+                          .map((e) => buildCategorySection(e.key, e.value))
+                          ,
+                    ],
+                  ),
+                ),
+    );
+  }
+}
+import '../data/dto/menu_item_dto.dart';
+import '../features/settings/settings_state.dart';
+
+class MenuPriceResolver {
+
+  static int resolve(
+    MenuItemDTO item, {
+    required bool isParcel,
+    required bool isPremiumTable,
+  }) {
+
+    /// PARCEL PRICE FIRST
+    if (isParcel && AppSettings.parcelPriceInclusive) {
+      final parcel = item.parcelPrice;
+      if (parcel != null && parcel > 0) {
+        return parcel;
+      }
+    }
+
+    /// PREMIUM TABLE PRICE
+    if (isPremiumTable && AppSettings.premiumPriceInclusive) {
+      final premium = item.premiumPrice;
+      if (premium != null && premium > 0) {
+        return premium;
+      }
+    }
+
+    /// DEFAULT MENU PRICE
+    return item.price;
+  }
+}
+import 'package:flutter/material.dart';
+import 'app/app.dart';
+
+void main() {
+  runApp(const CaptainApp());
+}
